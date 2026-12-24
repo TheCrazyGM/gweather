@@ -53,9 +53,14 @@ Replace `[city-name]` with the name of the city you want to get the weather for.
 
 ### Options
 
-- `-m, --metric`: Display temperature in Celsius (default is Fahrenheit)
+- `-m, --metric`: Display temperature in Celsius and wind in m/s (default is Fahrenheit / mph)
 - `-k, --api-key`: OpenWeather API key (overrides `OPENWEATHER_API_KEY`)
 - `-n, --no-emoji`: Disable emoji icons in output (useful for non-UTF8 or legacy terminals)
+- `-d, --details`: Show detailed current conditions (feels like, humidity, wind)
+- `-f, --forecast`: Show 5-day forecast (free OpenWeather 2.5 API)
+- `-o, --onecall`: Use One Call API 3.0 for UV index, moon phase, and 8-day forecast with precipitation % (requires an active One Call 3.0 subscription)
+
+You can also set `GWEATHER_DEFAULT_CITY` in your environment (or `.env`) to omit the city argument.
 
 Note: API requests will time out after 10 seconds if the server does not respond.
 
@@ -69,6 +74,16 @@ Get weather in Fahrenheit:
 Get weather in Celsius:
 ```
 ./gweather -m "London"
+```
+
+Get detailed conditions and 5-day forecast:
+```
+./gweather -f Knoxville
+```
+
+Get 8-day forecast with UV index and moon phase (One Call API 3.0):
+```
+./gweather -o Knoxville
 ```
 
 Get weather with emoji disabled:
