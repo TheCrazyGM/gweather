@@ -2,13 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 )
 
 // Make this a variable instead of constant for testing purposes
-var baseURL = "http://api.openweathermap.org/data/2.5/weather"
+var baseURL = "https://api.openweathermap.org/data/2.5/weather"
 
 // httpClient allows setting a timeout and is overridable in tests
 var httpClient = &http.Client{Timeout: 10 * time.Second}
@@ -49,12 +51,27 @@ func getWeatherIcon(code int) string {
 // getWeather retrieves the temperature and weather description for a city
 // using the configured baseURL and httpClient.
 var getWeather = func(apiKey, city, units string) (float64, string, string, error) {
-	url := fmt.Sprintf("%s?q=%s&appid=%s&units=%s", baseURL, city, apiKey, units)
-	resp, err := httpClient.Get(url)
+	u, err := url.Parse(baseURL)
 	if err != nil {
+		return 0, "", "", fmt.Errorf("invalid base URL: %w", err)
+	}
+	q := u.Query()
+	q.Set("q", city)
+	q.Set("appid", apiKey)
+	q.Set("units", units)
+	u.RawQuery = q.Encode()
+
+	resp, err := httpClient.Get(u.String())
+	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			return 0, "", "", fmt.Errorf("failed to fetch weather: %w", urlErr.Err)
+		}
 		return 0, "", "", fmt.Errorf("failed to fetch weather: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_ = resp.Body.Close()
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return 0, "", "", fmt.Errorf("api error: %s", resp.Status)

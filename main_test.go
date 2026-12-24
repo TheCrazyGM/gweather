@@ -2,27 +2,39 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 )
 
-// Helper function to create a testable command and capture its output
-func executeCommand(cmd *cobra.Command, args ...string) (string, error) {
-	buf := new(bytes.Buffer)
-	cmd.SetOut(buf)
-	cmd.SetErr(buf)
+// Helper function to execute a command and capture its stdout and stderr.
+func executeCommand(cmd *cobra.Command, args ...string) (string, string, error) {
+	stdout := new(bytes.Buffer)
+	stderr := new(bytes.Buffer)
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
-	return buf.String(), err
+	return stdout.String(), stderr.String(), err
 }
 
 func TestCmdArgsValidation(t *testing.T) {
+	originalGetWeather := getWeather
+	defer func() { getWeather = originalGetWeather }()
+
+	var gotCity string
+	getWeather = func(apiKey, city, units string) (float64, string, string, error) {
+		gotCity = city
+		return 68.0, "clear sky", "☀️", nil
+	}
+
+	t.Setenv("OPENWEATHER_API_KEY", "test-api-key")
+
 	tests := []struct {
 		name      string
 		args      []string
+		wantCity  string
 		wantError bool
 	}{
 		{
@@ -31,177 +43,178 @@ func TestCmdArgsValidation(t *testing.T) {
 			wantError: true,
 		},
 		{
-			name:      "One argument",
+			name:      "Single word city",
 			args:      []string{"London"},
+			wantCity:  "London",
 			wantError: false,
 		},
 		{
-			name:      "Too many arguments",
-			args:      []string{"London", "Paris"},
-			wantError: true,
+			name:      "Multi-word city without quotes",
+			args:      []string{"New", "York"},
+			wantCity:  "New York",
+			wantError: false,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Create a command that won't make external API calls
-			cmd := &cobra.Command{
-				Use:  "weather [city]",
-				Args: cobra.ExactArgs(1),
-				Run:  func(cmd *cobra.Command, args []string) {},
-			}
+			gotCity = ""
+			cmd := newRootCmd()
 
-			_, err := executeCommand(cmd, tt.args...)
+			_, _, err := executeCommand(cmd, tt.args...)
 			if (err != nil) != tt.wantError {
-				t.Errorf("Command execution error = %v, wantError %v", err, tt.wantError)
+				t.Fatalf("Command execution error = %v, wantError %v", err, tt.wantError)
+			}
+			if !tt.wantError && gotCity != tt.wantCity {
+				t.Errorf("Expected city %q, got %q", tt.wantCity, gotCity)
 			}
 		})
 	}
 }
 
 func TestMetricFlag(t *testing.T) {
-	// Save and restore environment variable
-	origAPIKey := os.Getenv("OPENWEATHER_API_KEY")
-	defer os.Setenv("OPENWEATHER_API_KEY", origAPIKey)
-
-	// Mock the getWeather function for testing
 	originalGetWeather := getWeather
 	defer func() { getWeather = originalGetWeather }()
 
 	getWeather = func(apiKey, city, units string) (float64, string, string, error) {
-		// Validate units parameter is passed correctly
 		if city != "TestCity" {
-			t.Errorf("Expected city 'TestCity', got '%s'", city)
+			t.Errorf("Expected city 'TestCity', got %q", city)
 		}
-
-		// Return different temperature based on units
 		if units == "metric" {
-			return 20.0, "sunny", "☀️", nil // Celsius
+			return 20.0, "sunny", "☀️", nil
 		}
-		return 68.0, "sunny", "☀️", nil // Fahrenheit (approximately 20°C)
+		return 68.0, "sunny", "☀️", nil
 	}
 
-	// Set API key for tests
-	os.Setenv("OPENWEATHER_API_KEY", "test-api-key")
+	t.Setenv("OPENWEATHER_API_KEY", "test-api-key")
 
 	tests := []struct {
-		name        string
-		args        []string
-		wantMetric  bool
-		wantContain string
+		name       string
+		args       []string
+		wantOutput string
 	}{
 		{
-			name:        "Default unit (imperial)",
-			args:        []string{"TestCity"},
-			wantMetric:  false,
-			wantContain: "68.0°F",
+			name:       "Default unit (imperial)",
+			args:       []string{"TestCity"},
+			wantOutput: "68.0°F [ ☀️ sunny ]\n",
 		},
 		{
-			name:        "Metric unit with short flag",
-			args:        []string{"-m", "TestCity"},
-			wantMetric:  true,
-			wantContain: "20.0°C",
+			name:       "Metric unit with short flag",
+			args:       []string{"-m", "TestCity"},
+			wantOutput: "20.0°C [ ☀️ sunny ]\n",
 		},
 		{
-			name:        "Metric unit with long flag",
-			args:        []string{"--metric", "TestCity"},
-			wantMetric:  true,
-			wantContain: "20.0°C",
+			name:       "Metric unit with long flag",
+			args:       []string{"--metric", "TestCity"},
+			wantOutput: "20.0°C [ ☀️ sunny ]\n",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Skip test execution that would make actual API calls
-			// This is just a simple test of the flag parsing
-			var metric bool
-			cmd := &cobra.Command{
-				Use:  "weather [city]",
-				Args: cobra.ExactArgs(1),
-				Run: func(cmd *cobra.Command, args []string) {
-					city := args[0]
-					units := "imperial"
-					if metric {
-						units = "metric"
-					}
-
-					temp, status, icon, _ := getWeather("test-api-key", city, units)
-
-					unit := "F"
-					if metric {
-						unit = "C"
-					}
-					if cmd.Flag("no-emoji") != nil && cmd.Flag("no-emoji").Changed {
-						cmd.Printf("%.1f°%s [ %s ]\n", temp, unit, status)
-					} else {
-						cmd.Printf("%s %.1f°%s [ %s ]\n", icon, temp, unit, status)
-					}
-				},
-			}
-
-			cmd.Flags().BoolVarP(&metric, "metric", "m", false, "Use metric units")
-			cmd.Flags().Bool("no-emoji", false, "Disable emoji icons in output")
-
-			output, err := executeCommand(cmd, tt.args...)
+			cmd := newRootCmd()
+			stdout, _, err := executeCommand(cmd, tt.args...)
 			if err != nil {
-				t.Errorf("Command execution error = %v", err)
-				return
+				t.Fatalf("Command execution error = %v", err)
 			}
-
-			if !strings.Contains(output, tt.wantContain) {
-				t.Errorf("Output does not contain expected string.\nWanted: %s\nGot: %s",
-					tt.wantContain, output)
+			if stdout != tt.wantOutput {
+				t.Errorf("Output mismatch.\nWanted: %q\nGot:    %q", tt.wantOutput, stdout)
 			}
 		})
 	}
 }
 
-func TestMissingAPIKey(t *testing.T) {
-	// Save environment variable
-	origAPIKey := os.Getenv("OPENWEATHER_API_KEY")
-	defer os.Setenv("OPENWEATHER_API_KEY", origAPIKey)
+func TestNoEmojiFlag(t *testing.T) {
+	originalGetWeather := getWeather
+	defer func() { getWeather = originalGetWeather }()
 
-	// Clear API key for this test
-	os.Setenv("OPENWEATHER_API_KEY", "")
+	t.Setenv("OPENWEATHER_API_KEY", "test-api-key")
 
-	var metric bool
-	cmd := &cobra.Command{
-		Use:   "weather [city]",
-		Short: "Get the current weather for a specified city",
-		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			apiKey := os.Getenv("OPENWEATHER_API_KEY")
-			if apiKey == "" {
-				cmd.PrintErrln("Error: missing API key")
-				return
-			}
-
-			city := args[0]
-			units := "imperial"
-			if metric {
-				units = "metric"
-			}
-
-			temp, status, icon, _ := getWeather(apiKey, city, units)
-
-			unit := "F"
-			if metric {
-				unit = "C"
-			}
-			if cmd.Flag("no-emoji") != nil && cmd.Flag("no-emoji").Changed {
-				cmd.Printf("%.1f°%s [ %s ]\n", temp, unit, status)
-			} else {
-				cmd.Printf("%s %.1f°%s [ %s ]\n", icon, temp, unit, status)
-			}
+	tests := []struct {
+		name       string
+		args       []string
+		icon       string
+		wantOutput string
+	}{
+		{
+			name:       "Short no-emoji flag",
+			args:       []string{"-n", "Tokyo"},
+			icon:       "☀️",
+			wantOutput: "68.0°F [ sunny ]\n",
+		},
+		{
+			name:       "Long no-emoji flag",
+			args:       []string{"--no-emoji", "Tokyo"},
+			icon:       "☀️",
+			wantOutput: "68.0°F [ sunny ]\n",
+		},
+		{
+			name:       "Empty icon omits extra space",
+			args:       []string{"Tokyo"},
+			icon:       "",
+			wantOutput: "68.0°F [ sunny ]\n",
 		},
 	}
 
-	cmd.Flags().BoolVarP(&metric, "metric", "m", false, "Use metric units")
-	cmd.Flags().Bool("no-emoji", false, "Disable emoji icons in output")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			getWeather = func(apiKey, city, units string) (float64, string, string, error) {
+				return 68.0, "sunny", tt.icon, nil
+			}
 
-	output, _ := executeCommand(cmd, "London")
+			cmd := newRootCmd()
+			stdout, _, err := executeCommand(cmd, tt.args...)
+			if err != nil {
+				t.Fatalf("Command execution error = %v", err)
+			}
+			if stdout != tt.wantOutput {
+				t.Errorf("Output mismatch.\nWanted: %q\nGot:    %q", tt.wantOutput, stdout)
+			}
+		})
+	}
+}
 
-	if !strings.Contains(output, "missing API key") {
-		t.Errorf("Expected error about missing API key, got: %s", output)
+func TestAPIKeyResolution(t *testing.T) {
+	originalGetWeather := getWeather
+	defer func() { getWeather = originalGetWeather }()
+
+	var gotKey string
+	getWeather = func(apiKey, city, units string) (float64, string, string, error) {
+		gotKey = apiKey
+		return 70.0, "clear", "☀️", nil
+	}
+
+	t.Run("Missing API key", func(t *testing.T) {
+		t.Setenv("OPENWEATHER_API_KEY", "")
+		cmd := newRootCmd()
+		_, _, err := executeCommand(cmd, "London")
+		if err == nil || !strings.Contains(err.Error(), "missing API key") {
+			t.Errorf("Expected missing API key error, got: %v", err)
+		}
+	})
+
+	t.Run("Flag overrides environment variable", func(t *testing.T) {
+		t.Setenv("OPENWEATHER_API_KEY", "env-key")
+		gotKey = ""
+		cmd := newRootCmd()
+		_, _, err := executeCommand(cmd, "-k", "flag-key", "London")
+		if err != nil {
+			t.Fatalf("Command execution error = %v", err)
+		}
+		if gotKey != "flag-key" {
+			t.Errorf("Expected API key 'flag-key', got %q", gotKey)
+		}
+	})
+}
+
+func TestHelpFlag(t *testing.T) {
+	t.Setenv("OPENWEATHER_API_KEY", "")
+	cmd := newRootCmd()
+	stdout, _, err := executeCommand(cmd, "--help")
+	if err != nil {
+		t.Fatalf("Expected no error for --help, got: %v", err)
+	}
+	if !strings.Contains(stdout, "gweather [city]") {
+		t.Errorf("Expected usage in help output, got: %s", stdout)
 	}
 }
